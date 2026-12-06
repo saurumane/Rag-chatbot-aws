@@ -3,8 +3,10 @@ import chainlit as cl
 from dotenv import load_dotenv
 from langchain_groq import ChatGroq
 from chainlit.data.sql_alchemy import SQLAlchemyDataLayer
-
+from langchain_community.document_loaders import PDFPlumberLoader
 load_dotenv()
+import json
+import sqlite3
 
 llm = ChatGroq(
     api_key=os.getenv("GROQ_API_KEY"),
@@ -13,6 +15,22 @@ llm = ChatGroq(
 )
 
 from rag import search_documents
+
+# store list in db 
+
+sqlite3.register_adapter(list,json.dumps)
+
+#### Document reader ############# PDF
+
+def pdf_reader(file_path):
+    documents = PDFPlumberLoader(file_path).load()
+    documents = [d for d in documents if not d.page_content.startswith("Contents")]
+    return documents
+
+
+
+
+
 
 
 # Save chats in database
@@ -70,12 +88,25 @@ def RAG_generate_answer(question):
     response = llm.invoke(prompt)
     return response.content
 
-def general_answer(question):
-    prompt = f"""
-    You are a friendly and helpgul AI assistant.answer the user's question clearly and simply
+def general_answer(question,document_text = None):
+    if document_text:
+        prompt = f"""
+                You are a helpful Ai assistant , answer the user's question using this document context
 
-    question : {question}
-    """
+                Document context : 
+                {document_text}
+                
+                question : {question}
+                """
+        print(document_text)
+    else:
+        prompt = f"""
+        You are a friendly and helpgul AI assistant.answer the user's question clearly and simply
+
+        question : {question}
+        """
+    print(f"this is the prompt",prompt)
+    print("this is text",document_text)
     response = llm.invoke(prompt)
     return response.content
 
@@ -98,7 +129,14 @@ async def main(message: cl.Message):
     question = message.content
     profile = cl.user_session.get("chat_profile")
     if profile == "General Chat":
-        answer = general_answer(question)
+        for file in message.elements:
+            if file.name.lower().endswith('.pdf'):
+                document_text = pdf_reader(file.path)
+                print(document_text)
+                cl.user_session.set("document_text",document_text)
+                await cl.Message(content = f"I have read **{file.name}**.").send()
+        document_text = cl.user_session.get("document_text")
+        answer = general_answer(question,document_text)
     else:
         answer = RAG_generate_answer(question)
     await cl.Message(content=answer).send()
